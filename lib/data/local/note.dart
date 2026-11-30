@@ -29,6 +29,19 @@ class NoteRepository {
     }).toList();
   }
 
+  Future<Note?> fetchNoteById(int id) async {
+    final db = await _databaseHelper.database;
+    final rows = await db.query(
+      'notes',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+
+    if (rows.isEmpty) return null;
+    return Note.fromMap(rows.first);
+  }
+
   Future<int> addNote(Note note) async {
     final db = await _databaseHelper.database;
     return db.insert('notes', {

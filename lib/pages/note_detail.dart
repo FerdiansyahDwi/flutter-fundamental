@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:pml/model/note.dart';
 import 'package:pml/state/note.dart';
 
 class NoteDetailPage extends ConsumerStatefulWidget {
-  final Note? note;
+  final int? noteId;
 
-  const NoteDetailPage({super.key, this.note});
+  const NoteDetailPage({super.key, this.noteId});
 
   @override
   ConsumerState<NoteDetailPage> createState() => _NoteDetailPageState();
@@ -14,17 +15,54 @@ class NoteDetailPage extends ConsumerStatefulWidget {
 
 class _NoteDetailPageState extends ConsumerState<NoteDetailPage> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _titleController;
-  late final TextEditingController _bodyController;
+  final _titleController = TextEditingController();
+  final _bodyController = TextEditingController();
+
+  Note? _loadedNote;
+  bool _isLoading = false;
+  bool _notFound = false;
   bool _isSaving = false;
 
-  bool get _isEditing => widget.note != null;
+  bool get _isEditing => widget.noteId != null;
 
   @override
   void initState() {
     super.initState();
-    _titleController = TextEditingController(text: widget.note?.title ?? '');
-    _bodyController = TextEditingController(text: widget.note?.body ?? '');
+    if (_isEditing) {
+      _loadNote();
+    }
+  }
+
+  Future<void> _loadNote() async {
+    setState(() => _isLoading = true);
+    try {
+      final note = await ref
+          .read(noteRepositoryProvider)
+          .fetchNoteById(widget.noteId!);
+      if (!mounted) return;
+
+      if (note == null) {
+        setState(() {
+          _notFound = true;
+          _isLoading = false;
+        });
+        return;
+      }
+
+      _loadedNote = note;
+      _titleController.text = note.title;
+      _bodyController.text = note.body;
+      setState(() => _isLoading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _notFound = true;
+        _isLoading = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memuat catatan: $e')),
+      );
+    }
   }
 
   @override
@@ -43,8 +81,8 @@ class _NoteDetailPageState extends ConsumerState<NoteDetailPage> {
       final notifier = ref.read(noteAsyncProvider.notifier);
       final now = DateTime.now();
 
-      if (_isEditing) {
-        final updated = widget.note!.copyWith(
+      if (_isEditing && _loadedNote != null) {
+        final updated = _loadedNote!.copyWith(
           title: _titleController.text.trim(),
           body: _bodyController.text.trim(),
           updatedAt: now,
@@ -62,7 +100,7 @@ class _NoteDetailPageState extends ConsumerState<NoteDetailPage> {
       }
 
       if (!mounted) return;
-      Navigator.of(context).pop();
+      context.pop();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -77,9 +115,25 @@ class _NoteDetailPageState extends ConsumerState<NoteDetailPage> {
 
   @override
   Widget build(BuildContext context) {
+    final appBarTitle = _isEditing ? 'Edit Catatan' : 'Tambah Catatan';
+
+    if (_isLoading) {
+      return Scaffold(
+        appBar: AppBar(title: Text(appBarTitle)),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_notFound) {
+      return Scaffold(
+        appBar: AppBar(title: Text(appBarTitle)),
+        body: const Center(child: Text('Catatan tidak ditemukan')),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
-        title: Text(_isEditing ? 'Edit Catatan' : 'Tambah Catatan'),
+        title: Text(appBarTitle),
       ),
       body: Padding(
         padding: const EdgeInsets.all(16.0),

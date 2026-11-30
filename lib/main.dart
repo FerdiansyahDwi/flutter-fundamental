@@ -1,15 +1,42 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:pml/data/sync.dart';
 import 'package:pml/model/note.dart';
 import 'package:pml/pages/note_detail.dart';
 import 'package:pml/pages/setting.dart';
 import 'package:pml/state/dark_mode.dart';
 import 'package:pml/state/note.dart';
+import 'package:pml/widgets/note_tile.dart';
 
 void main() {
   runApp(const ProviderScope(child: MyApp()));
 }
+
+final GoRouter _router = GoRouter(
+  initialLocation: '/',
+  routes: [
+    GoRoute(
+      path: '/',
+      builder: (context, state) => const MyHomePage(title: 'Note - Ferdi'),
+    ),
+    GoRoute(
+      path: '/settings',
+      builder: (context, state) => const SettingsScreen(),
+    ),
+    GoRoute(
+      path: '/note/new',
+      builder: (context, state) => const NoteDetailPage(),
+    ),
+    GoRoute(
+      path: '/note/:id',
+      builder: (context, state) {
+        final noteId = int.tryParse(state.pathParameters['id'] ?? '');
+        return NoteDetailPage(noteId: noteId);
+      },
+    ),
+  ],
+);
 
 class MyApp extends ConsumerWidget {
   const MyApp({super.key});
@@ -19,13 +46,13 @@ class MyApp extends ConsumerWidget {
     final darkModeAsyncValue = ref.watch(darkModeProvider);
     final isDarkMode = darkModeAsyncValue.value ?? false;
 
-    return MaterialApp(
+    return MaterialApp.router(
       title: 'Offline Notes - Ferdi',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.light(),
       darkTheme: ThemeData.dark(),
       themeMode: isDarkMode ? ThemeMode.dark : ThemeMode.light,
-      home: const MyHomePage(title: 'Note - Ferdi'),
+      routerConfig: _router,
     );
   }
 }
@@ -42,25 +69,15 @@ class MyHomePage extends ConsumerStatefulWidget {
 class _MyHomePageState extends ConsumerState<MyHomePage> {
   bool _isSyncing = false;
 
-  Future<bool> _hasInternetConnection() async {
-    try {
-      final result = await InternetAddress.lookup('example.com')
-          .timeout(const Duration(seconds: 3));
-      return result.isNotEmpty && result.first.rawAddress.isNotEmpty;
-    } catch (_) {
-      return false;
-    }
-  }
-
   Future<void> _syncAllNotes() async {
     if (_isSyncing) return;
 
     setState(() => _isSyncing = true);
-    final isOnline = await _hasInternetConnection();
+    final syncResult = await ref.read(noteSyncServiceProvider).syncNotes();
 
     if (!mounted) return;
 
-    if (!isOnline) {
+    if (!syncResult.isOnline) {
       setState(() => _isSyncing = false);
       await showDialog<void>(
         context: context,
@@ -80,10 +97,9 @@ class _MyHomePageState extends ConsumerState<MyHomePage> {
       return;
     }
 
-    await ref.read(noteAsyncProvider.notifier).markAllSync();
-    if (!mounted) return;
-
+    ref.invalidate(noteAsyncProvider);
     setState(() => _isSyncing = false);
+
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Semua catatan berhasil disinkronkan.'),
@@ -145,69 +161,39 @@ class _MyHomePageState extends ConsumerState<MyHomePage> {
           ),
           IconButton(
             icon: const Icon(Icons.settings),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (context) => const SettingsScreen(),
-                ),
-              );
-            },
+            onPressed: () => context.push('/settings'),
           ),
         ],
       ),
-      body: Container(
-        child: noteValue.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, stackTrace) =>
-              Center(child: Text('Something went wrong: $error')),
-          data: (notes) {
-            if (notes.isEmpty) {
-              return const Center(child: Text('Data Kosong'));
-            }
+      body: noteValue.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, stackTrace) =>
+            Center(child: Text('Something went wrong: $error')),
+        data: (notes) {
+          if (notes.isEmpty) {
+            return const Center(child: Text('Data Kosong'));
+          }
 
-            return ListView.builder(
-              itemCount: notes.length,
-              itemBuilder: (context, index) {
-                final note = notes[index];
-                return ListTile(
-                  title: Text(note.title),
-                  subtitle: Text(
-                    note.dirty ? 'Belum tersinkron' : 'Tersinkron',
-                    style: TextStyle(
-                      color: note.dirty ? Colors.orange : Colors.green,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (context) => NoteDetailPage(note: note),
-                      ),
-                    );
-                  },
-                  trailing: IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    tooltip: 'Hapus note',
-                    onPressed: () => _confirmDeleteNote(context, note),
-                  ),
-                );
-              },
-            );
-          },
-        ),
+          return ListView.builder(
+            itemCount: notes.length,
+            itemBuilder: (context, index) {
+              final note = notes[index];
+              return NoteTile(
+                note: note,
+                onTap: () {
+                  if (note.id != null) {
+                    context.push('/note/${note.id}');
+                  }
+                },
+                onDelete: () => _confirmDeleteNote(context, note),
+              );
+            },
+          );
+        },
       ),
       floatingActionButton: FloatingActionButton(
         child: const Icon(Icons.add),
-        onPressed: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (context) => const NoteDetailPage(),
-            ),
-          );
-        },
+        onPressed: () => context.push('/note/new'),
       ),
     );
   }
